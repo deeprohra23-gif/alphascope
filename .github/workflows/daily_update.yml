@@ -3,14 +3,15 @@
 #
 # Only two things changed vs your current file:
 #   1. added the "Build static site data" step (runs build_data.py → stockradar-web/public/data/*.json)
-#   2. added  stockradar-web/public/data/  to the `git add` line
+#   2. added  stockradar-web/public/data/  to the git add line
 # Everything else is your workflow, untouched.
 
 name: Daily Data Update
 
 on:
   schedule:
-    - cron: '0 12 * * 1-5'   # 5:30 PM IST, Mon-Fri
+    - cron: '0 20 * * *'
+      timezone: "Asia/Kolkata"  # 8:00 PM IST every day
   workflow_dispatch:
 
 jobs:
