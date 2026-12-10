@@ -1,54 +1,68 @@
-# DROP-IN REPLACEMENT for your existing .github/workflows/daily_update.yml
-# (once stockradar-web/ lives inside the StockRadar-India repo).
-#
-# Only two things changed vs your current file:
-#   1. added the "Build static site data" step (runs build_data.py → stockradar-web/public/data/*.json)
-#   2. added  stockradar-web/public/data/  to the git add line
-# Everything else is your workflow, untouched.
-
+  # DROP-IN REPLACEMENT for your existing .github/workflows/daily_update.yml
+  
+# Updates the daily schedule and prevents delayed runs from fetching during NSE market hours.
 name: Daily Data Update
 
 on:
   schedule:
-    - cron: '0 20 * * *'
-      timezone: "Asia/Kolkata"  # 8:00 PM IST every day
+    - cron: '5 20 * * *'
+      timezone: "Asia/Kolkata" # 8:05 PM IST every day
   workflow_dispatch:
 
 jobs:
+  market-hours-guard:
+    runs-on: ubuntu-latest
+    outputs:
+      skip_update: ${{ steps.market-window.outputs.skip_update }}
+    steps:
+      - name: Check NSE market window
+        id: market-window
+        run: |
+          python - <<'PY'
+          import os
+          from datetime import datetime, time
+          from zoneinfo import ZoneInfo
+
+          now = datetime.now(ZoneInfo("Asia/Kolkata"))
+          local_time = now.time().replace(tzinfo=None)
+          in_market_window = now.weekday() < 5 and time(9, 0) <= local_time < time(15, 45)
+
+          if in_market_window:
+              print(f"::notice::Skipping stock data update during the NSE market window ({now:%Y-%m-%d %H:%M:%S %Z}).")
+          else:
+              print(f"::notice::Outside NSE market window ({now:%Y-%m-%d %H:%M:%S %Z}); data update may proceed.")
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              output.write(f"skip_update={'true' if in_market_window else 'false'}\n")
+          PY
+
   update-data:
+    needs: market-hours-guard
+    if: needs.market-hours-guard.outputs.skip_update != 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: write
-
     steps:
       - name: Checkout repo
         uses: actions/checkout@v4
-
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
           python-version: '3.11'
           cache: 'pip'
-
       - name: Install dependencies
         run: pip install -r requirements-scripts.txt
-
       - name: Run daily pipeline
         working-directory: scripts
         run: python run_daily.py
         timeout-minutes: 90
-
-      # ── NEW: build the static JSON the website reads (reuses scoring/insights/screens/history) ──
       - name: Build static site data
         env:
-          STOCKRADAR_REPO: ${{ github.workspace }}   # repo root has the modules + data/
+          STOCKRADAR_REPO: ${{ github.workspace }}
         run: python stockradar-web/scripts/build_data.py
-
-      # append today's FII/DII to the rolling archive (never fails the run)
       - name: Archive FII/DII
         run: python stockradar-web/scripts/fetch_fiidii.py
         continue-on-error: true
-
       - name: Commit and push
         run: |
           git config user.name "github-actions[bot]"
